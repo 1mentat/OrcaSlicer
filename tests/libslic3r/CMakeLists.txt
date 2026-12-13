@@ -73,6 +73,7 @@ add_executable(${_TEST_NAME}_tests
     test_extrusion_processor.cpp
     test_belt_transform.cpp
     test_intersection_points_contracts.cpp
+    test_emboss.cpp
     test_expolygon.cpp
     test_exclusion_volumes.cpp
     test_fill_corner_smoothing.cpp

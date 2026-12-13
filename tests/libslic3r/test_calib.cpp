@@ -423,6 +423,23 @@ TEST_CASE("Pressure advance pattern emits BBL pressure-advance syntax when reque
 }
 
 } // namespace calibration_contracts
+
+TEST_CASE("a temperature tower's temperatures are brought into 155-500 and rounded down to 5 degree blocks", "[Calib]")
+{
+    using Catch::Matchers::WithinAbs;
+    CHECK_THAT(clamp_calib_temp(154.), WithinAbs(155., 1e-9));
+    CHECK_THAT(clamp_calib_temp(155.), WithinAbs(155., 1e-9));
+    CHECK_THAT(clamp_calib_temp(230.), WithinAbs(230., 1e-9));
+    CHECK_THAT(clamp_calib_temp(500.), WithinAbs(500., 1e-9));
+    CHECK_THAT(clamp_calib_temp(501.), WithinAbs(500., 1e-9));
+
+    CHECK_THAT(round_calib_temp(232.), WithinAbs(230., 1e-9));
+    CHECK_THAT(round_calib_temp(234.9), WithinAbs(230., 1e-9));
+    CHECK_THAT(round_calib_temp(235.), WithinAbs(235., 1e-9));
+    CHECK_THAT(round_calib_temp(clamp_calib_temp(999.)), WithinAbs(500., 1e-9));
+    CHECK_THAT(round_calib_temp(clamp_calib_temp(1.)), WithinAbs(155., 1e-9));
+}
+
 namespace {
 
 // Filament fed per mm over all extruding moves of a PA pattern printed with `filament_id`, in relative E mode.

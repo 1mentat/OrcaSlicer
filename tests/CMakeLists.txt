@@ -183,8 +183,10 @@ endfunction()
 
 add_subdirectory(libnest2d)
 add_subdirectory(libslic3r)
-# slic3rutils_tests links libslic3r_gui, which only exists in GUI builds.
+# automation_tests links libslic3r_automation and slic3rutils_tests links libslic3r_gui; both
+# libraries only exist in GUI builds.
 if (SLIC3R_GUI)
+    add_subdirectory(automation)
     add_subdirectory(slic3rutils)
 endif ()
 add_subdirectory(fff_print)
