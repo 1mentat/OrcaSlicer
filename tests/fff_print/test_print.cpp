@@ -873,6 +873,35 @@ TEST_CASE("Print::validate ignores a flow ratio of 0 on an unused filament", "[P
     CHECK(err.string.empty());
 }
 
+TEST_CASE("Print::validate refuses a plate temperature of 0 only on Bambu Lab printers", "[Print][validate][Regression]")
+{
+    // Filament presets use 0 to mark an unsupported plate type; other printers also use it to print on an unheated bed.
+    const bool bbl = GENERATE(false, true);
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_key_value("support_multi_bed_types", new ConfigOptionBool(true));
+    config.set_key_value("curr_bed_type", new ConfigOptionEnum<BedType>(btPTE));
+    config.set_key_value("textured_plate_temp", new ConfigOptionInts{ 0 });
+    config.set_key_value("textured_plate_temp_initial_layer", new ConfigOptionInts{ 0 });
+
+    Slic3r::Model model;
+    Slic3r::Print print;
+    print.is_BBL_printer() = bbl;
+    build_cubes(model, print, config, /*n=*/1, /*overlap=*/false);
+    std::vector<StringObjectException> warnings;
+    const StringObjectException err = print.validate(&warnings);
+
+    const auto is_bed_type = [](const StringObjectException& e) { return e.type == STRING_EXCEPT_FILAMENT_NOT_MATCH_BED_TYPE; };
+    const auto bed_type_warnings = std::count_if(warnings.begin(), warnings.end(), is_bed_type);
+    INFO("BBL " << bbl << ", error: " << err.string);
+    if (bbl) {
+        CHECK(is_bed_type(err));
+        CHECK(bed_type_warnings == 0);
+    } else {
+        CHECK(err.string.empty());
+        CHECK(bed_type_warnings == 1);
+    }
+}
+
 TEST_CASE("Print::validate checks skin and skeleton line widths only for Locked Zag infill", "[Print][validate][Regression]")
 {
     const auto [pattern, rejected] = GENERATE(table<std::string, bool>({ { "crosshatch", false }, { "lockedzag", true } }));
@@ -4446,15 +4475,20 @@ TEST_CASE("Print validation checks filament temperature support for every bed fa
     Print print;
     Model model;
     init_print({ cube(10.0) }, print, model, config);
-    const auto error = print.validate();
+    std::vector<StringObjectException> warnings;
+    const auto error = print.validate(&warnings);
     CAPTURE(bed.temperature_key, multiple_beds, temperature, error.string);
+    // Off a Bambu printer a bed temperature of 0 may mean an unheated bed, so the mismatch is a warning.
+    CHECK(error.string.empty());
+    const auto mismatch = std::find_if(warnings.begin(), warnings.end(), [](const StringObjectException &warning) {
+        return warning.type == STRING_EXCEPT_FILAMENT_NOT_MATCH_BED_TYPE;
+    });
     if (multiple_beds && temperature == 0) {
-        REQUIRE_FALSE(error.string.empty());
-        CHECK(error.type == STRING_EXCEPT_FILAMENT_NOT_MATCH_BED_TYPE);
-        REQUIRE(error.params.size() == 3);
-        CHECK(error.params[2] == "1"); // The incompatible filament is identified to the caller.
+        REQUIRE(mismatch != warnings.end());
+        REQUIRE(mismatch->params.size() == 3);
+        CHECK(mismatch->params[2] == "1"); // The incompatible filament is identified to the caller.
     } else {
-        CHECK(error.string.empty());
+        CHECK(mismatch == warnings.end());
     }
 }
 
@@ -7451,6 +7485,24 @@ TEST_CASE("An object takes the layer height limits of the extruder of its own fi
 {
     CHECK_THAT(slicing_parameters_on_filament(1).max_layer_height, Catch::Matchers::WithinAbs(0.32, EPSILON));
     CHECK_THAT(slicing_parameters_on_filament(2).max_layer_height, Catch::Matchers::WithinAbs(0.28, EPSILON));
+}
+
+// Supports printed with the object's filament list it twice before the filaments are deduplicated.
+TEST_CASE("A plate that prints a single filament leaves out the prime tower filament", "[Print][Regression]")
+{
+    DynamicPrintConfig config = multifilament_config(2, {
+        { "enable_prime_tower",         true },
+        { "wipe_tower_filament",        2 },
+        { "enable_support",             true },
+        { "support_filament",           0 },
+        { "support_interface_filament", 0 },
+    });
+    Model model;
+    Print print;
+    init_print({ cube(10) }, print, model, config);
+    CHECK(print.extruders() == std::vector<unsigned int>{ 0 });
+    // A single filament needs no prime tower, which is then turned off.
+    CHECK_FALSE(print.has_wipe_tower());
 }
 
 // The limits only bound a variable layer height, so with fixed 0.2 mm layers both objects share every layer.
