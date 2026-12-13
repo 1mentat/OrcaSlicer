@@ -149,7 +149,8 @@ set(SLICER_TEST_TARGETS_WITH_PARALLEL
     fff_print_composite_focused_tests)
 
 function(orcaslicer_discover_tests TARGET)
-    cmake_parse_arguments(REGISTER "" "TEST_PREFIX" "" ${ARGN})
+    # PROPERTIES given by the caller (e.g. RESOURCE_LOCK <name>) are added to every registration.
+    cmake_parse_arguments(REGISTER "" "TEST_PREFIX" "PROPERTIES" ${ARGN})
     set(_test_prefix_args)
     if (REGISTER_TEST_PREFIX)
         list(APPEND _test_prefix_args TEST_PREFIX "${REGISTER_TEST_PREFIX}")
@@ -164,20 +165,24 @@ function(orcaslicer_discover_tests TARGET)
                 TEST_SPEC "~[Parallel]"
                 EXTRA_ARGS --warn NoAssertions ${CATCH_EXTRA_ARGS_LIST}
                 ADD_TAGS_AS_LABELS
-                PROPERTIES PROCESSOR_AFFINITY TRUE PROCESSORS 1)
+                PROPERTIES PROCESSOR_AFFINITY TRUE PROCESSORS 1 ${REGISTER_PROPERTIES})
             catch_discover_tests(${TARGET} ${_test_prefix_args}
                 TEST_SPEC "[Parallel]~[.]"
                 EXTRA_ARGS --warn NoAssertions ${CATCH_EXTRA_ARGS_LIST}
                 ADD_TAGS_AS_LABELS
-                PROPERTIES PROCESSOR_AFFINITY TRUE PROCESSORS 2)
+                PROPERTIES PROCESSOR_AFFINITY TRUE PROCESSORS 2 ${REGISTER_PROPERTIES})
         else()
             catch_discover_tests(${TARGET} ${_test_prefix_args}
                 EXTRA_ARGS --warn NoAssertions ${CATCH_EXTRA_ARGS_LIST}
                 ADD_TAGS_AS_LABELS
-                PROPERTIES PROCESSOR_AFFINITY TRUE PROCESSORS ${SLICER_TEST_PROCESSORS})
+                PROPERTIES PROCESSOR_AFFINITY TRUE PROCESSORS ${SLICER_TEST_PROCESSORS} ${REGISTER_PROPERTIES})
         endif()
     else()
-        catch_discover_tests(${TARGET} ${_test_prefix_args} EXTRA_ARGS --warn NoAssertions ${CATCH_EXTRA_ARGS_LIST} ADD_TAGS_AS_LABELS)
+        set(_properties_args)
+        if (REGISTER_PROPERTIES)
+            set(_properties_args PROPERTIES ${REGISTER_PROPERTIES})
+        endif()
+        catch_discover_tests(${TARGET} ${_test_prefix_args} EXTRA_ARGS --warn NoAssertions ${CATCH_EXTRA_ARGS_LIST} ADD_TAGS_AS_LABELS ${_properties_args})
     endif()
 endfunction()
 
