@@ -59,3 +59,5 @@ ctest_results.xml
 # LLVM coverage artifacts from instrumented native executables.
 *.profraw
 *.profdata
+.superpowers/
+docs/sf-plan/
