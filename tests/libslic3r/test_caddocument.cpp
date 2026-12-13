@@ -12157,3 +12157,45 @@ TEST_CASE("clear() drops what the replay kept, and the rigid log does not grow",
     CHECK(doc.rollback_index == -1);
     CHECK(doc.feature_warnings.empty());
 }
+
+TEST_CASE("A legacy internal thread loaded from a saved recipe keeps its helical groove", "[CadDocument][Regression]")
+{
+    // A thread saved before the radius became the major radius (thread_major_nominal == false) bores the
+    // hole at radius - depth and grooves outwards from it.
+    constexpr double stock_radius  = 6.0;
+    constexpr double thread_radius = 3.0;
+    constexpr double thread_pitch  = 1.0;
+    constexpr double thread_height = 4.0;
+    constexpr double thread_depth  = 0.3;
+
+    CadDocument source;
+    const int sketch = source.add_sketch(SketchShape::Circle, SketchPlane::XY(), 0., 0., stock_radius, "StockProfile");
+    REQUIRE(sketch >= 0);
+    source.add_extrude(sketch, thread_height, false, BooleanMode::New, "Stock");
+    const int thread = source.add_thread(thread_radius, thread_pitch, thread_height, thread_depth, true, 0., 0.,
+                                         SketchPlane::XY(), "LegacyInternal");
+    REQUIRE(thread >= 0);
+    source.features[thread].thread_major_nominal = false;
+
+    // The recipe stores no solid: the geometry is rebuilt from the saved feature fields.
+    CadDocument restored;
+    const bool loaded = restored.deserialize_recipe(source.serialize_recipe());
+    INFO(restored.error);
+    REQUIRE(loaded);
+    REQUIRE(restored.features.size() == source.features.size());
+    REQUIRE_FALSE(restored.features[thread].thread_major_nominal);
+    REQUIRE(restored.bodies.size() == 1);
+    const auto properties = restored.body_mass_properties(0);
+    REQUIRE(properties.valid);
+    REQUIRE(properties.is_solid);
+
+    // The groove removes more than the plain bore at the minor radius does, and nothing beyond the
+    // cylinder that encloses its crests. A body with the bore alone fails the first check.
+    const double stock_volume   = M_PI * stock_radius * stock_radius * thread_height;
+    const double minor_radius   = thread_radius - thread_depth;
+    const double crest_radius   = thread_radius + thread_depth;
+    const double bore_volume    = M_PI * minor_radius * minor_radius * thread_height;
+    const double crest_volume   = M_PI * crest_radius * crest_radius * thread_height;
+    CHECK(properties.volume < stock_volume - bore_volume - 0.05);
+    CHECK(properties.volume > stock_volume - crest_volume + 0.05);
+}
