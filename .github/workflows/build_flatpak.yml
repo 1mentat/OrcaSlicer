@@ -226,14 +226,13 @@ jobs:
         find "$d/build_flatpak/tests" -type f -perm -u+x -exec strip --strip-unneeded {} + 2>/dev/null || true
         # At runtime the tests read tests/ (TEST_DATA_DIR), scripts/, and under
         # resources/ the shipped profiles (PROFILES_DIR), the printers/ maps, the
-        # icon SVGs (NativeCommands icon names are checked against them), and the
-        # bundled fonts (the text-shape tests load them from beside profiles/).
+        # handy models (the slicing tests load them), the icon SVGs (NativeCommands
+        # icon names are checked against them), and the bundled fonts (the text-shape
+        # tests load them from beside profiles/).
         # Keep the measured colour recipes and directional flush datasets too.
         find "$d" -mindepth 1 -maxdepth 1 -type d \
           ! -name tests ! -name build_flatpak ! -name scripts ! -name resources -exec rm -rf {} +
         find "$d/resources" -mindepth 1 -maxdepth 1 ! -name profiles ! -name printers ! -name images ! -name fonts ! -name filament_mixing ! -name flush ! -name handy_models ! -name info ! -name web -exec rm -rf {} +
-        # Of resources/handy_models only the tolerance test model is read (the perimeter tests slice it).
-        find "$d/resources/handy_models" -mindepth 1 ! -name OrcaToleranceTest.drc -exec rm -rf {} +
         # Of resources/web only the MCP server's page agent (web/mcp) is read.
         find "$d/resources/web" -mindepth 1 -maxdepth 1 ! -name mcp -exec rm -rf {} +
         test -s "$d/resources/handy_models/OrcaToleranceTest.drc"
