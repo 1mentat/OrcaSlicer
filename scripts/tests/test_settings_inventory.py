@@ -50,7 +50,7 @@ class SettingsInventoryTests(unittest.TestCase):
         options = {item["key"]: item for item in inventory["options"]}
         self.assertNotIn("adaptive_layer_height", options)
         self.assertNotIn("spaghetti_detector", options)
-        self.assertEqual(options["bottom_surface_pattern"]["enum_value_count"], 9)
+        self.assertEqual(options["bottom_surface_pattern"]["enum_value_count"], 10)
         self.assertEqual(options["bottom_surface_pattern"]["enum_values"],
                          options["top_surface_pattern"]["enum_values"])
         self.assertEqual(options["filament_retraction_length"]["type"], "coFloats")
