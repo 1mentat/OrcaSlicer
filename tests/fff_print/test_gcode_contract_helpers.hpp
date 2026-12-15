@@ -20,6 +20,7 @@
 #include "libslic3r/GCodeReader.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/Print.hpp"
+#include "libslic3r/Machine.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/TriangleMesh.hpp"
 #include "libslic3r/libslic3r.h"
@@ -107,7 +108,7 @@ inline ExportedPrint fresh_custom_mesh_export(const DynamicPrintConfig &config, 
     Model model;
     Print print;
     Test::init_print({std::move(mesh)}, print, model, config);
-    print.is_BBL_printer() = bbl;
+    print.set_machine(Machine::from_bambu_flag(bbl));
     require_valid(print);
     return export_print(print);
 }

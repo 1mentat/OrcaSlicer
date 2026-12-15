@@ -14,6 +14,7 @@
 #include "libslic3r/Format/bbs_3mf.hpp"
 #include "libslic3r/TextConfiguration.hpp"
 #include "libslic3r/EmbossShape.hpp"
+#include "libslic3r/Machine.hpp"
 #include "libslic3r/Format/ProjectStrategy.hpp"
 #include "libslic3r/GCode/ThumbnailData.hpp"
 #include "libslic3r/Format/STL.hpp"
@@ -7981,7 +7982,7 @@ struct SliceInfoObject
 // Stores a sliced single-plate archive holding "<first>" (two instances) and "<second>" (one) and
 // returns the plate's objects from slice_info.config in file order, with the source instance ids.
 std::vector<SliceInfoObject> sliced_objects(const std::string& first, const std::string& second, GCodeFlavor flavor,
-                                            std::vector<int>& source_instance_ids)
+                                            bool is_bbl, std::vector<int>& source_instance_ids)
 {
     Model model;
     ModelObject* a = model.add_object(first.c_str(), "a.stl", make_cube(4., 5., 6.));
@@ -8009,6 +8010,7 @@ std::vector<SliceInfoObject> sliced_objects(const std::string& first, const std:
     params.model           = &model;
     params.config          = &config;
     params.plate_data_list = {&plate};
+    params.machine         = Machine::from_bambu_flag(is_bbl);
     params.strategy        = SaveStrategy::Zip64 | SaveStrategy::Silence | SaveStrategy::WithSliceInfo;
     REQUIRE(store_bbs_3mf(params));
 
@@ -8036,12 +8038,9 @@ TEST_CASE("BBS slice metadata labels external-firmware objects with safe names",
     // does not generate or inspect g-code.
     const GCodeFlavor flavor = GENERATE(gcfKlipper, gcfMarlinLegacy, gcfMarlinFirmware, gcfRepRapFirmware);
     CAPTURE(flavor);
-    const bool previous_bbl = GCodeProcessor::s_IsBBLPrinter;
-    const ScopeGuard restore_bbl([previous_bbl] { GCodeProcessor::s_IsBBLPrinter = previous_bbl; });
-    GCodeProcessor::s_IsBBLPrinter = false;
 
     std::vector<int> ids;
-    const auto objects = sliced_objects("  Bracket [A] @ B  ", "Plain", flavor, ids);
+    const auto objects = sliced_objects("  Bracket [A] @ B  ", "Plain", flavor, false, ids);
     REQUIRE(objects.size() == 3);
     CHECK(objects[0].name == "Bracket_A_B_id_0_copy_0");
     CHECK(objects[1].name == "Bracket_A_B_id_0_copy_1");
@@ -8059,12 +8058,9 @@ TEST_CASE("BBS slice metadata keeps raw names for Bambu printers and other firmw
         {false, gcfRepetier},
     }));
     CAPTURE(is_bbl, flavor);
-    const bool previous_bbl = GCodeProcessor::s_IsBBLPrinter;
-    const ScopeGuard restore_bbl([previous_bbl] { GCodeProcessor::s_IsBBLPrinter = previous_bbl; });
-    GCodeProcessor::s_IsBBLPrinter = is_bbl;
 
     std::vector<int> ids;
-    const auto objects = sliced_objects("Raw & <Label>", "  Padded [B]  ", flavor, ids);
+    const auto objects = sliced_objects("Raw & <Label>", "  Padded [B]  ", flavor, is_bbl, ids);
     REQUIRE(objects.size() == 3);
     CHECK(objects[0].name == "Raw & <Label>");
     CHECK(objects[1].name == "Raw & <Label>");
@@ -13075,7 +13071,7 @@ using archive_variant_contracts::load_bbs;
 using archive_variant_contracts::make_cube_model;
 
 void store_sliced_archive(const std::string &path, Model &model, DynamicPrintConfig &config,
-                          PlateData &plate, SaveStrategy strategy)
+                          PlateData &plate, SaveStrategy strategy, Machine machine = Machine::from_bambu_flag(true))
 {
     ScopedTemporaryDir backup("orca_bbs_remaining_gap_store");
     model.set_backup_path(backup.string());
@@ -13089,6 +13085,7 @@ void store_sliced_archive(const std::string &path, Model &model, DynamicPrintCon
     params.config = &config;
     params.plate_data_list = {&plate};
     params.strategy = strategy;
+    params.machine = machine;
     REQUIRE(store_bbs_3mf(params));
 }
 
@@ -13123,10 +13120,6 @@ std::map<std::string, std::string> read_model_metadata(const std::string &xml)
 TEST_CASE("BBS slice metadata keeps raw XML-escaped names for Bambu printers",
           "[3MF][BbsRemaining][BbsGcodeObjects]")
 {
-    const bool previous_bbl = GCodeProcessor::s_IsBBLPrinter;
-    const ScopeGuard restore_bbl([previous_bbl] { GCodeProcessor::s_IsBBLPrinter = previous_bbl; });
-    GCodeProcessor::s_IsBBLPrinter = true;
-
     Model model = make_cube_model();
     model.objects.front()->name = "Raw & <Label>";
     DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
@@ -15085,4 +15078,47 @@ TEST_CASE("Spiral height bands and their flow settings survive an Orca 3MF round
         CHECK_THAT(config.opt_float("range_spiral_starting_flow_ratio"), Catch::Matchers::WithinAbs(0.25, 1e-6));
         CHECK_THAT(config.opt_float("range_spiral_finishing_flow_ratio"), Catch::Matchers::WithinAbs(0.6, 1e-6));
     }
+}
+
+TEST_CASE("A non-Bambu Klipper project names its objects as the G-code does", "[3mf][Machine]")
+{
+    const auto stored_object_name = [](const Machine &machine) {
+        ScopedTemporaryFile gcode(".gcode");
+        save_string_file(gcode.path(), "G1 X10 Y10 E1\n");
+
+        Model        model;
+        ModelObject *object = model.add_object();
+        object->name        = "Cube";
+        object->add_volume(make_cube(10., 10., 10.));
+        object->add_instance();
+        ScopedTemporaryDir backup_dir("orca_machine_src");
+        model.set_backup_path(backup_dir.string());
+
+        DynamicPrintConfig cfg = DynamicPrintConfig::full_print_config();
+        cfg.set_deserialize_strict({ { "gcode_flavor", "klipper" } });
+        PlateData plate;
+        plate.plate_index     = 0;
+        plate.gcode_file      = gcode.string();
+        plate.is_sliced_valid = true;
+        plate.objects_and_instances.emplace_back(0, 0);
+        ScopedTemporaryFile file(".3mf");
+        const std::string   path = file.string();
+        StoreParams         sp;
+        sp.path     = path.c_str();
+        sp.model    = &model;
+        sp.config   = &cfg;
+        sp.machine  = machine;
+        sp.strategy = SaveStrategy::Zip64 | SaveStrategy::Silence | SaveStrategy::WithGcode;
+        sp.plate_data_list.push_back(&plate);
+        REQUIRE(store_bbs_3mf(sp));
+
+        std::string slice_info;
+        REQUIRE(read_3mf_entry(path, slice_info, "Metadata/slice_info.config"));
+        const std::string name_attr = "name=\"";
+        const size_t      begin     = slice_info.find(name_attr, slice_info.find("<object "));
+        REQUIRE(begin != std::string::npos);
+        return slice_info.substr(begin + name_attr.size(), slice_info.find('"', begin + name_attr.size()) - begin - name_attr.size());
+    };
+    CHECK(stored_object_name(Machine::from_bambu_flag(false)) == "Cube_id_0_copy_0");
+    CHECK(stored_object_name(Machine::from_bambu_flag(true)) == "Cube");
 }

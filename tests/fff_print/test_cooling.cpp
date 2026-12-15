@@ -15,6 +15,7 @@
 #include "libslic3r/Layer.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/Print.hpp"
+#include "libslic3r/Machine.hpp"
 #include "libslic3r/ModelArrange.hpp"
 #include <boost/filesystem/operations.hpp>
 #include "libslic3r/ExtrusionEntityCollection.hpp"
@@ -83,7 +84,7 @@ TEST_CASE("Cooling consumes the support interface fan markers while the fan is h
         { "cooling",                             true },
         { "close_fan_the_first_x_layers",        5 },
     });
-    REQUIRE(gcode.find(GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Role) + ExtrusionEntity::role_to_string(erSupportMaterialInterface)) !=
+    REQUIRE(gcode.find(GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Role, false) + ExtrusionEntity::role_to_string(erSupportMaterialInterface)) !=
             std::string::npos);
     CHECK(gcode.find(";_SUPP_INTERFACE_FAN") == std::string::npos);
 }
@@ -1821,7 +1822,7 @@ std::string slice_x2d_pair(DynamicPrintConfig config, double height_mm)
     }
 
     Print print;
-    print.is_BBL_printer() = true;
+    print.set_machine(Machine::from_bambu_flag(true));
     const BoundingBox bed{Point::new_scale(0.0, 0.0), Point::new_scale(500.0, 500.0)};
     arrange_objects(model, bed, ArrangeParams{scaled(min_object_distance(config))});
     for (ModelObject *object : model.objects) {
@@ -1843,7 +1844,7 @@ std::string slice_x2d_single(DynamicPrintConfig config, double height_mm)
     object->add_instance();
 
     Print print;
-    print.is_BBL_printer() = true;
+    print.set_machine(Machine::from_bambu_flag(true));
     object->ensure_on_bed();
     print.auto_assign_extruders(object);
     print.apply(model, config);

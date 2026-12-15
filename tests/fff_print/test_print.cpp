@@ -44,6 +44,7 @@
 
 #include <catch2/catch_all.hpp>
 
+#include "libslic3r/Machine.hpp"
 #include "libslic3r/Print.hpp"
 #include "libslic3r/GCode/ToolOrdering.hpp"
 #include "libslic3r/I18N.hpp"
@@ -128,7 +129,7 @@ TEST_CASE("Timelapse g-code is emitted once per layer for Bambu and non-Bambu pr
         { "time_lapse_gcode",            "TIMELAPSE_TAKE_FRAME" },
     });
     Print print;
-    print.is_BBL_printer() = printer.is_bbl;
+    print.set_machine(Machine::from_bambu_flag(printer.is_bbl));
     Model model;
     init_print({ cube(20) }, print, model, config);
     const std::string gcode = Slic3r::Test::gcode(print);
@@ -885,7 +886,7 @@ TEST_CASE("Print::validate refuses a plate temperature of 0 only on Bambu Lab pr
 
     Slic3r::Model model;
     Slic3r::Print print;
-    print.is_BBL_printer() = bbl;
+    print.set_machine(Machine::from_bambu_flag(bbl));
     build_cubes(model, print, config, /*n=*/1, /*overlap=*/false);
     std::vector<StringObjectException> warnings;
     const StringObjectException err = print.validate(&warnings);
@@ -1082,7 +1083,7 @@ TEST_CASE("The G-code config block omits bed_temperature_formula for non-BBL pri
     Print bbl_print;
     Model bbl_model;
     Slic3r::Test::init_print({cube(20)}, bbl_print, bbl_model);
-    bbl_print.is_BBL_printer() = true;
+    bbl_print.set_machine(Machine::from_bambu_flag(true));
     CHECK(Slic3r::Test::gcode(bbl_print).find("; bed_temperature_formula") != std::string::npos);
 }
 
@@ -1316,7 +1317,7 @@ TEST_CASE("The first filament start G-code on Bambu Lab printers gets the layer 
     Print print;
     Model model;
     init_print({ cube(20) }, print, model, config);
-    print.is_BBL_printer() = true;
+    print.set_machine(Machine::from_bambu_flag(true));
 
     std::string gcode;
     REQUIRE_NOTHROW(gcode = Slic3r::Test::gcode(print));
@@ -1351,7 +1352,7 @@ TEST_CASE("Print statistics in custom G-code match the final print statistics", 
     Print print;
     Model model;
     init_print({ cube(20) }, print, model, config);
-    print.is_BBL_printer() = is_bbl;
+    print.set_machine(Machine::from_bambu_flag(is_bbl));
 
     std::string gcode;
     REQUIRE_NOTHROW(gcode = Slic3r::Test::gcode(print));
@@ -1406,7 +1407,7 @@ TEST_CASE("export_gcode writes G-code without a result pointer", "[Print][export
 
     const bool bbl_printer = GENERATE(false, true);
     CAPTURE(bbl_printer);
-    print.is_BBL_printer() = bbl_printer;
+    print.set_machine(Machine::from_bambu_flag(bbl_printer));
 
     ScopedTemporaryFile temp(".gcode");
     REQUIRE_NOTHROW(print.export_gcode(temp.string(), nullptr, nullptr));
@@ -8054,7 +8055,7 @@ TEST_CASE("A changed AMS filament inventory invalidates the grouping steps", "[P
     // A single-extruder print returns early in grouping, which would make the test vacuous.
     REQUIRE(print.config().nozzle_diameter.size() == 2);
 
-    print.is_BBL_printer() = true;
+    print.set_machine(Machine::from_bambu_flag(true));
     print.process();
     // invalidate_step() only takes back a step that is done.
     REQUIRE(print.is_step_done(psWipeTower));
@@ -8114,7 +8115,7 @@ TEST_CASE("A changed filament switcher state invalidates the grouping steps", "[
     init_print({ cube(20) }, print, model, config);
     REQUIRE(print.config().nozzle_diameter.size() == 2);
 
-    print.is_BBL_printer() = true;
+    print.set_machine(Machine::from_bambu_flag(true));
     print.process();
     REQUIRE(print.is_step_done(psWipeTower));
     REQUIRE(print.is_step_done(psSkirtBrim));
@@ -8144,4 +8145,15 @@ TEST_CASE("Print validation warns about crossing sparse infill walls of more tha
     std::vector<StringObjectException> warnings;
     REQUIRE(validate_cubes(config, warnings).string.empty());
     CHECK(count_opt_key(warnings, "sparse_infill_strategy") == (warned ? 1u : 0u));
+}
+
+TEST_CASE("A print reports the Bambu flag of the machine it was given", "[Print][Machine]")
+{
+    Print print;
+    CHECK_FALSE(print.is_BBL_printer());
+    CHECK(print.machine().family == MachineFamily::Generic);
+
+    print.set_machine(Machine::from_bambu_flag(true));
+    CHECK(print.is_BBL_printer());
+    CHECK(print.machine().is_bambu());
 }

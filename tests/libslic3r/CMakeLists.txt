@@ -129,6 +129,7 @@ add_executable(${_TEST_NAME}_tests
     test_trianglemesh.cpp
     test_mesh_repair.cpp
     test_trianglemesh_slicer.cpp
+    test_machine.cpp
     test_marchingsquares.cpp
     test_texture_to_color_contracts.cpp
     test_texture_painting.cpp
