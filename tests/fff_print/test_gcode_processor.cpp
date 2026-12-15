@@ -2058,7 +2058,11 @@ TEST_CASE("M109 R updates a selected extruder and S updates the active one", "[G
     // The tool change away from physical extruder 1 reads nozzle_volume[1].
     config.nozzle_diameter.values = {0.4, 0.4};
     config.nozzle_volume.values = {0., 0.};
-    const auto result = process_buffer(
+    // Bambu firmware numbers physical extruders, so the processor ignores T there; this checks the other printers.
+    const bool       was_bbl_printer = GCodeProcessor::s_IsBBLPrinter;
+    const ScopeGuard restore_bbl_printer([was_bbl_printer] { GCodeProcessor::s_IsBBLPrinter = was_bbl_printer; });
+    GCodeProcessor::s_IsBBLPrinter = false;
+    const auto result = process_buffer_with_caller_dialect(
         "M83\nT0\nM109 R190 T1\nT1\nG1 X10 Y0 Z0.2 E1 F600\n"
         "T0\nM109 S210\nG1 X20 Y0 E1 F600\n", config);
     const auto extrusions = moves_of(result, EMoveType::Extrude);
