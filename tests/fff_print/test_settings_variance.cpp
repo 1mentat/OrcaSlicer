@@ -3128,8 +3128,8 @@ void check_variant_on(const TriangleMesh &mesh, std::initializer_list<ConfigBase
         CHECK_FALSE(different(original, expected));
     if (key == "detect_narrow_internal_solid_infill")
         REQUIRE(path_totals(expected, true).first > path_totals(original, true).first);
-    if (key == "only_one_wall_top")
-        REQUIRE(path_totals(expected).first < path_totals(original).first);
+    if (key == "only_one_wall_top") // Fewer inner walls; the freed top area gets more fill loops, so total paths may rise.
+        REQUIRE(role_path_count(expected, erPerimeter) < role_path_count(original, erPerimeter));
     if (key == "precise_outer_wall")
         REQUIRE(path_totals(expected).second < path_totals(original).second);
     if (key == "infill_complete_top" && expected_layer_count && *expected_layer_count == 50)
@@ -3410,7 +3410,9 @@ TEST_CASE("Shell and perimeter enum changes match fresh slicing in both directio
 {
     struct Row { const char *key; const char *before; const char *after; bool expect_effect; };
     const std::vector<Row> rows {
-        {"top_surface_fill_order", "default", "outward", true},
+        // Default order follows the shortest travel, which on this ring-shaped top surface now coincides
+        // with outward, so compare the two forced orders with each other.
+        {"top_surface_fill_order", "inward", "outward", true},
         {"top_surface_fill_order", "default", "inward", true},
         // The stepped solid has no bottom internal interface and therefore
         // exercises the setting without making the result change.
