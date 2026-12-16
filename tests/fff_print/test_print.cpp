@@ -3100,11 +3100,14 @@ TEST_CASE("Prime Tower generation rejects an explicit empty shared printable reg
         {"initial_layer_print_height", 0.2},
         {"printable_area", "0x0,200x0,200x200,0x200"},
     });
+    // Print::apply sizes extruder_printable_area to the nozzle count, so the empty
+    // region is the single nozzle's own area rather than a trailing extra entry.
     if (region == 0)
         config.erase("extruder_printable_area");
+    else if (region == 1)
+        config.set_deserialize_strict("extruder_printable_area", "0x0,200x0,200x200,0x200");
     else
-        config.set_deserialize_strict("extruder_printable_area",
-            region == 1 ? "0x0,200x0,200x200,0x200" : "0x0,200x0,200x200,0x200#");
+        config.set_key_value("extruder_printable_area", new ConfigOptionPointsGroups({Vec2ds{}}));
 
     const std::vector<std::vector<ConfigBase::SetDeserializeItem>> overrides{
         {{"extruder", 1}}, {{"extruder", 2}}};
@@ -3115,8 +3118,8 @@ TEST_CASE("Prime Tower generation rejects an explicit empty shared printable reg
     REQUIRE(print.config().nozzle_diameter.size() == 1);
     REQUIRE(print.has_wipe_tower());
     if (region == 2) {
-        REQUIRE(print.config().extruder_printable_area.values.size() == 2);
-        REQUIRE(print.config().extruder_printable_area.values.back().empty());
+        REQUIRE(print.config().extruder_printable_area.values.size() == 1);
+        REQUIRE(print.config().extruder_printable_area.values.front().empty());
         bool rejected = false;
         try {
             print.process();
@@ -7264,6 +7267,29 @@ TEST_CASE("Changing G-code precision invalidates only G-code export", "[Print][R
     CHECK(print.is_step_done(psSkirtBrim));
     CHECK(print.objects().front()->is_step_done(posSlice));
     CHECK(print.objects().front()->is_step_done(posPerimeters));
+}
+
+// Regression: Layer::is_perimeter_compatible() decides by these settings which regions share walls, but changing them
+// redid only the G-code export, so a part or modifier changed on its own kept the walls it shared with another region.
+TEST_CASE("Changing the overhang speed-up settings generates the walls again", "[Print][Regression]")
+{
+    const std::string key   = GENERATE(as<std::string>{}, "allow_overhang_speedup", "overhang_0_4_speed");
+    const std::string value = key == "allow_overhang_speedup" ? "1" : "50";
+    CAPTURE(key);
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    Print print;
+    Model model;
+    init_print({cube(2.0)}, print, model, config);
+    print.process();
+    REQUIRE(print.objects().front()->is_step_done(posSlice));
+    REQUIRE(print.objects().front()->is_step_done(posPerimeters));
+
+    config.set_deserialize_strict(key, value);
+    print.apply(model, config);
+
+    CHECK_FALSE(print.objects().front()->is_step_done(posPerimeters));
+    // A key that is not listed at all would invalidate the slices too.
+    CHECK(print.objects().front()->is_step_done(posSlice));
 }
 
 namespace {
