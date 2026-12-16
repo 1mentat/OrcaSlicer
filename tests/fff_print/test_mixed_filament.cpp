@@ -30,6 +30,7 @@
 #include "libslic3r/GCode/ToolOrdering.hpp"
 #include "libslic3r/MultiNozzleUtils.hpp"
 #include "libslic3r/Print.hpp"
+#include "libslic3r/Machine.hpp"
 #include "libslic3r/BoundingBox.hpp"
 #include "libslic3r/ExPolygon.hpp"
 #include "libslic3r/Layer.hpp"
@@ -947,7 +948,7 @@ MixedLabelExport export_mixed_labels(bool bbl, bool split_sublayers)
     object->ensure_on_bed();
     print.auto_assign_extruders(object);
     print.apply(model, config);
-    print.is_BBL_printer() = bbl;
+    print.set_machine(Machine::from_bambu_flag(bbl));
 
     // The label encoder's bit position is derived from the public print instance inventory.
     // Keep this fixture to one object instance so bit 0 has an unambiguous meaning in M624.

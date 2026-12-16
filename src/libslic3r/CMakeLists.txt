@@ -364,6 +364,7 @@ set(lisbslic3r_sources
     Line.hpp
     LocalesUtils.cpp
     LocalesUtils.hpp
+    Machine.hpp
     MarchingSquares.hpp
     Measure.cpp
     Measure.hpp
@@ -707,6 +708,9 @@ endif ()
 # Lets CGAL algorithms given CGAL::Parallel_if_available_tag run on TBB.
 target_compile_definitions(libslic3r_cgal PRIVATE CGAL_LINKED_WITH_TBB)
 target_link_libraries(libslic3r_cgal PRIVATE ${_cgal_tgt} admesh libigl mcut boost_libs TBB::tbb)
+# MeshBoolean.cpp uses AABBMesh from libslic3r, so the two static libraries depend on each other; CMake
+# repeats them on the link line so consumers that reference nothing else of AABBMesh still resolve it.
+target_link_libraries(libslic3r_cgal PRIVATE libslic3r)
 
 if (MSVC AND "${CMAKE_SIZEOF_VOID_P}" STREQUAL "4") # 32 bit MSVC workaround
     target_compile_definitions(libslic3r_cgal PRIVATE CGAL_DO_NOT_USE_MPZF)

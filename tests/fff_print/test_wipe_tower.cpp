@@ -33,6 +33,7 @@
 #include <limits>
 #include "libslic3r/Model.hpp"
 #include "libslic3r/Layer.hpp"
+#include "libslic3r/Machine.hpp"
 #include "libslic3r/Print.hpp"
 #include <string>
 #include <vector>
@@ -52,7 +53,6 @@
 #include "libslic3r/ModelArrange.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/Slicing.hpp"
-#include "libslic3r/Utils.hpp"
 
 #include "test_helpers.hpp"
 #include "test_utils.hpp"
@@ -170,8 +170,8 @@ TEST_CASE("The wipe tower placement clamp follows a non-rectangular bed outline"
 // outside the tower (e.g. GCodeProcessor's pre-heat injector) cannot create a false match.
 static std::string wipe_tower_regions(const std::string &gcode)
 {
-    const std::string &start_tag = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Tower_Start);
-    const std::string &end_tag   = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Tower_End);
+    const std::string &start_tag = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Tower_Start, false);
+    const std::string &end_tag   = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Tower_End, false);
     std::string regions;
     size_t pos = 0;
     while (true) {
@@ -249,7 +249,7 @@ static bool m400_only_where_needed(const std::string &gcode, bool sync_before_ch
 // wipe tower region ends right after it. Returns how many there are, or 0 if any of them is synced.
 static size_t unsynced_interface_cooldowns(const std::string &tower)
 {
-    const std::string next_region = ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Tower_Start);
+    const std::string next_region = ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Tower_Start, false);
     size_t cooldowns = 0;
     for (size_t pos = tower.find("\nM104 "); pos != std::string::npos; pos = tower.find("\nM104 ", pos + 1)) {
         const size_t eol = tower.find('\n', pos + 1);
@@ -279,19 +279,14 @@ TEST_CASE("Tower consumption is classified separately for each printer kind", "[
     const auto [is_bbl, tower_type] = GENERATE(table<bool, std::string>({
         { false, "type1" }, { false, "type2" }, { true, "type1" } }));
     CAPTURE(is_bbl, tower_type);
-    const bool previous_bbl = GCodeProcessor::s_IsBBLPrinter;
-    const ScopeGuard restore_bbl([previous_bbl] { GCodeProcessor::s_IsBBLPrinter = previous_bbl; });
 
     DynamicPrintConfig config = wipe_tower_toolchange_config("marlin");
     config.set_deserialize_strict({ { "wipe_tower_type", tower_type } });
     Print print;
-    print.is_BBL_printer() = is_bbl;
+    print.set_machine(Machine::from_bambu_flag(is_bbl));
     Model model;
     init_print({ cube(10) }, print, model, config);
     print.apply(model, config);
-
-    // Cover the initial non-BBL slice (the global defaults to true) and a change of printer kind.
-    GCodeProcessor::s_IsBBLPrinter = !is_bbl;
     print.process();
 
     GCodeProcessorResult result;
@@ -310,10 +305,10 @@ TEST_CASE("Tower consumption is classified separately for each printer kind", "[
 // The points of the first wipe after each prime tower region, in G-code coordinates.
 static std::vector<Vec2d> wipes_after_tower(const std::string &gcode)
 {
-    const std::string &tower_start = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Tower_Start);
-    const std::string &tower_end   = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Tower_End);
-    const std::string &wipe_start  = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Start);
-    const std::string &wipe_end    = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_End);
+    const std::string &tower_start = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Tower_Start, false);
+    const std::string &tower_end   = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Tower_End, false);
+    const std::string &wipe_start  = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Start, false);
+    const std::string &wipe_end    = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_End, false);
     std::vector<Vec2d> points;
     for (size_t pos = gcode.find(tower_end); pos != std::string::npos; pos = gcode.find(tower_end, pos + 1)) {
         const size_t start = gcode.find(wipe_start, pos);
@@ -431,8 +426,6 @@ TEST_CASE("The wipe tower's flow tags keep a decimal point in a comma-decimal lo
 {
     const bool is_bbl = GENERATE(false, true);
     CAPTURE(is_bbl);
-    const bool previous_bbl = GCodeProcessor::s_IsBBLPrinter;
-    const ScopeGuard restore_bbl([previous_bbl] { GCodeProcessor::s_IsBBLPrinter = previous_bbl; });
     // GCodeProcessor parses these values with the C locale: a comma makes it log an error and
     // ignore the tag, leaving the extrusion width and height it assumes to its own defaults.
     CommaNumericLocale comma;
@@ -442,7 +435,7 @@ TEST_CASE("The wipe tower's flow tags keep a decimal point in a comma-decimal lo
     DynamicPrintConfig config = wipe_tower_toolchange_config("klipper");
     config.set_deserialize_strict({ { "wipe_tower_type", "type1" } });
     Print print;
-    print.is_BBL_printer() = is_bbl;
+    print.set_machine(Machine::from_bambu_flag(is_bbl));
     Model model;
     init_print({ cube(10) }, print, model, config);
     print.apply(model, config);
@@ -911,11 +904,10 @@ static SparseRunResult slice_sparse_run(const DynamicPrintConfig &config)
     return r;
 }
 
-// How often the G-code declares `height` in the tag this printer's processor reads. The dialect is a
-// global the exporter sets from the printer, so this is only correct after a slice - the point below.
+// How often the G-code of a non-Bambu print declares `height` in its height tag.
 static size_t count_height_tags(const std::string &gcode, const char *height)
 {
-    const std::string tag = ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Height) + height + "\n";
+    const std::string tag = ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Height, false) + height + "\n";
     size_t n = 0;
     for (size_t p = gcode.find(tag); p != std::string::npos; p = gcode.find(tag, p + 1))
         ++n;
@@ -1312,8 +1304,8 @@ static SparseGCodeEvidence collect_sparse_gcode(const std::string &gcode,
                                                  int initial_tool,
                                                  std::size_t known_tool_count)
 {
-    const std::string &start_tag = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Tower_Start);
-    const std::string &end_tag   = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Tower_End);
+    const std::string &start_tag = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Tower_Start, false);
+    const std::string &end_tag   = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Tower_End, false);
     SparseGCodeEvidence evidence;
     GCodeReader reader;
     reader.apply_config(config);
@@ -1672,7 +1664,7 @@ DirectRun run_direct_tower(const std::vector<PlannedLayer> &layers,
 {
     FullPrintConfig config = direct_tower_config(wall_type);
     const std::vector<std::vector<float>> wiping_matrix{{0.f, 280.f}, {280.f, 0.f}};
-    WipeTower2 tower(config, static_cast<const PrintRegionConfig &>(config), 0, Vec3d::Zero(), wiping_matrix, 0);
+    WipeTower2 tower(config, static_cast<const PrintRegionConfig &>(config), 0, Vec3d::Zero(), wiping_matrix, 0, true);
     tower.set_extruder(0, config);
     tower.set_extruder(1, config);
     for (const PlannedLayer &layer : layers)
@@ -1726,7 +1718,7 @@ TEST_CASE("WipeTower2 rib wall keeps purge room for a small purge on a wide nozz
     config.nozzle_diameter.values = {3., 3.};
     config.prime_tower_width.value = 30.; // one 3.75 mm row squares to sqrt(3.75 * 30) = 10.6 -> 11.25 mm, three lines
     const std::vector<std::vector<float>> wiping_matrix{{0.f, 15.f}, {15.f, 0.f}};
-    WipeTower2 tower(config, static_cast<const PrintRegionConfig &>(config), 0, Vec3d::Zero(), wiping_matrix, 0);
+    WipeTower2 tower(config, static_cast<const PrintRegionConfig &>(config), 0, Vec3d::Zero(), wiping_matrix, 0, true);
     tower.set_extruder(0, config);
     tower.set_extruder(1, config);
     tower.plan_toolchange(1.75f, 1.75f, 0, 1, 15.f);
@@ -2045,7 +2037,7 @@ DirectRun run_direct(const std::vector<std::tuple<float, float, unsigned int, un
     REQUIRE(group.has_value());
     legacy_tower_direct_contracts::require_legacy_topology(config, *group);
     WipeTower tower(config, 0, Vec3d::Zero(), 0, 8.f,
-                    std::vector<unsigned int>{0, 1});
+                    std::vector<unsigned int>{0, 1}, true);
     tower.set_nozzle_group_result(*group);
     tower.set_used_filament_ids({0, 1});
     tower.set_filament_categories({0, 1});
@@ -2259,7 +2251,7 @@ PrimeTowerSettingRun run_prime_tower_settings(
     REQUIRE(group.has_value());
 
     legacy_tower_direct_contracts::require_legacy_topology(config, *group);
-    WipeTower tower(config, 0, Vec3d::Zero(), 0, 8.f, {0, 1});
+    WipeTower tower(config, 0, Vec3d::Zero(), 0, 8.f, {0, 1}, true);
     tower.set_nozzle_group_result(*group);
     tower.set_used_filament_ids({0, 1});
     tower.set_filament_categories({0, 0});
@@ -2421,7 +2413,7 @@ Type1Run run_type1(const FullPrintConfig &config, bool same_extruder)
 
     FullPrintConfig effective_config = config;
     effective_config.physical_extruder_map.values = same_extruder ? std::vector<int>{0, 0} : std::vector<int>{0, 1};
-    WipeTower tower(effective_config, 0, Vec3d::Zero(), 0, 0.6f, {0, 1});
+    WipeTower tower(effective_config, 0, Vec3d::Zero(), 0, 0.6f, {0, 1}, true);
     tower.set_nozzle_group_result(*group);
     tower.set_used_filament_ids({0, 1});
     tower.set_filament_categories({0, 0});
@@ -2802,7 +2794,7 @@ DirectRun run_tower(const DynamicPrintConfig &dynamic,
     FullPrintConfig full;
     full.apply(dynamic);
     const std::vector<std::vector<float>> wipe_matrix{{0.f, 120.f}, {120.f, 0.f}};
-    WipeTower2 tower(full, static_cast<const PrintRegionConfig &>(full), 0, Vec3d::Zero(), wipe_matrix, 0);
+    WipeTower2 tower(full, static_cast<const PrintRegionConfig &>(full), 0, Vec3d::Zero(), wipe_matrix, 0, true);
     tower.set_extruder(0, full);
     tower.set_extruder(1, full);
     for (const auto &[z, h, old_tool, new_tool, purge] : plan)
@@ -4472,7 +4464,7 @@ DirectRun run_direct(const std::vector<std::tuple<float, float, unsigned int, un
     auto group = group_for_two_filaments(same_extruder);
     REQUIRE(group.has_value());
     legacy_tower_direct_contracts::require_legacy_topology(config, *group);
-    WipeTower tower(config, 0, Vec3d::Zero(), 0, 8.f, {0, 1});
+    WipeTower tower(config, 0, Vec3d::Zero(), 0, 8.f, {0, 1}, true);
     tower.set_nozzle_group_result(*group);
     tower.set_used_filament_ids({0, 1});
     tower.set_filament_categories({0, 1});
@@ -5071,7 +5063,7 @@ DirectRun run_direct(const std::vector<std::tuple<float, float, unsigned int, un
     REQUIRE(group.has_value());
     legacy_tower_direct_contracts::require_legacy_topology(config, *group);
     WipeTower tower(config, 0, Vec3d::Zero(), 0, 8.f,
-                    std::vector<unsigned int>{0, 1});
+                    std::vector<unsigned int>{0, 1}, true);
     Polygon bed;
     for (const Vec2d &point : config.printable_area.values)
         bed.points.emplace_back(scaled(point.x()), scaled(point.y()));
@@ -5935,7 +5927,7 @@ PipelineTrace trace_contact_pipeline(const std::string &gcode, const DynamicPrin
     reader.apply_config(config);
     bool in_tower = false;
     bool tower_role = false;
-    const std::string role_tag = ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Role);
+    const std::string role_tag = ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Role, false);
     const std::string tower_role_tag = role_tag + ExtrusionEntity::role_to_string(erWipeTower);
     bool before_wipe = false;
     int current_tool = -1;
@@ -6058,8 +6050,8 @@ LegacyContactTrace trace_legacy_contact_commands(const std::string &gcode, const
     bool in_contact_grid = false;
     int pending_template_tool = -1;
     std::array<bool, 2> contact_grid_wait_seen{};
-    const std::string tower_start = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Tower_Start);
-    const std::string tower_end = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Tower_End);
+    const std::string tower_start = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Tower_Start, false);
+    const std::string tower_end = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Tower_End, false);
 
     auto get_tool = [](const GCodeReader::GCodeLine &line, char parameter) {
         float value = 0.f;
@@ -6393,7 +6385,7 @@ TEST_CASE("Zero tower interface purge length removes only interface tower materi
 
 TEST_CASE("Tower contact tracing separates finish-layer material from model deposition", "[WipeTower][WipeTowerContactTrace]")
 {
-    const std::string role_tag = ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Role);
+    const std::string role_tag = ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Role, false);
     const std::string tower_tag = role_tag + ExtrusionEntity::role_to_string(erWipeTower);
     const std::string model_tag = role_tag + ExtrusionEntity::role_to_string(erPerimeter);
     const std::string gcode = "G90\nM83\nG92 E0\nG1 X0 Y0\n" + tower_tag +
@@ -6667,7 +6659,7 @@ static PrimeRun run_prime(const DynamicPrintConfig &dynamic,
             if (from != to)
                 wipe_volumes[from][to] = 40.f + float(10 * from + to);
 
-    WipeTower2 tower(full, static_cast<const PrintRegionConfig &>(full), 0, Vec3d::Zero(), wipe_volumes, tools.front());
+    WipeTower2 tower(full, static_cast<const PrintRegionConfig &>(full), 0, Vec3d::Zero(), wipe_volumes, tools.front(), true);
     for (unsigned int tool : tools)
         tower.set_extruder(tool, full);
 
@@ -7589,8 +7581,8 @@ WrappingPipelineRun run_wrapping_pipeline(bool enabled)
     if (result.has_tower)
         result.depth = print.wipe_tower_data().depth;
 
-    const std::string start_tag = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Tower_Start);
-    const std::string end_tag = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Tower_End);
+    const std::string start_tag = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Tower_Start, false);
+    const std::string end_tag = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Tower_End, false);
     GCodeReader reader;
     reader.apply_config(config);
     bool in_tower = false;
@@ -7699,8 +7691,8 @@ PrimingPipelineRun run_semm_priming(bool enabled)
     bool in_priming = false;
     bool in_tower = false;
     ExtrusionRole active_role = erNone;
-    const std::string tower_start = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Tower_Start);
-    const std::string tower_end = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Tower_End);
+    const std::string tower_start = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Tower_Start, false);
+    const std::string tower_end = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Tower_End, false);
     GCodeReader reader;
     reader.apply_config(config);
     reader.parse_buffer(result.gcode, [&result, &in_priming, &in_tower, &active_role, &tower_start, &tower_end](GCodeReader &self, const GCodeReader::GCodeLine &line) {
@@ -8084,8 +8076,8 @@ PublicPrintRun run_public_print(const DynamicPrintConfig &config,
 ExportMotion inspect_export(const std::string &gcode, const DynamicPrintConfig &config)
 {
     ExportMotion result;
-    const std::string &start_tag = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Tower_Start);
-    const std::string &end_tag   = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Tower_End);
+    const std::string &start_tag = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Tower_Start, false);
+    const std::string &end_tag   = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Tower_End, false);
     bool in_tower = false;
     bool in_toolchange_block = false;
     bool active_role_is_support = false;

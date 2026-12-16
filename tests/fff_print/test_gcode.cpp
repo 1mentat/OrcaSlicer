@@ -57,6 +57,7 @@
 #include "libslic3r/BoundingBox.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/ModelArrange.hpp"
+#include "libslic3r/Machine.hpp"
 #include "libslic3r/Print.hpp"
 #include "libslic3r/PrintConfig.hpp"
 
@@ -3983,7 +3984,7 @@ Exported export_cube(const DynamicPrintConfig& config, TestMesh mesh_id = TestMe
     Print print;
     Model model;
     init_print({mesh_id}, print, model, config);
-    print.is_BBL_printer() = bbl;
+    print.set_machine(Machine::from_bambu_flag(bbl));
     require_valid(print);
     print.set_status_silent();
     print.process();
@@ -5594,7 +5595,7 @@ std::string export_with_object_rows(double object_y, double end_x, double end_y,
     second->config.set_key_value("extruder", new ConfigOptionInt(2));
 
     Print print;
-    print.is_BBL_printer() = skip_flush != nullptr ? skip_flush->bbl_printer : true;
+    print.set_machine(Machine::from_bambu_flag(skip_flush != nullptr ? skip_flush->bbl_printer : true));
     for (ModelObject *object : model.objects) {
         object->ensure_on_bed();
         print.auto_assign_extruders(object);
@@ -6072,7 +6073,7 @@ TEST_CASE("Manual filament change mode selects the exported BBL tool-change cont
     REQUIRE(route_marker(automatic).has_value());
     CHECK(automatic.find("M1020 S1") != std::string::npos);
     // Manual mode emits the tagged manual T command and skips that first custom block.
-    const std::string manual_tag = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Manual_Tool_Change);
+    const std::string manual_tag = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Manual_Tool_Change, true);
     CHECK(manual.find(manual_tag) != std::string::npos);
     CHECK(manual.find("M1020 S1") == std::string::npos);
     const std::size_t automatic_markers = complete_route_marker_count(automatic);
@@ -6317,7 +6318,7 @@ std::string export_x2d_tower_rows(const DynamicPrintConfig &config)
     object->ensure_on_bed();
     print.auto_assign_extruders(object);
     print.apply(model, config);
-    print.is_BBL_printer() = true;
+    print.set_machine(Machine::from_bambu_flag(true));
     const auto validation = print.validate();
     INFO("X2D Type1 tower validation: " << validation.string << " [" << validation.opt_key << "]");
     REQUIRE(validation.string.empty());
@@ -7619,7 +7620,7 @@ ExportedPrint export_all_layer_fixture(const DynamicPrintConfig &config)
     Print print;
     Model model;
     // Set the public BBL marker before init_print applies the public configuration.
-    print.is_BBL_printer() = true;
+    print.set_machine(Machine::from_bambu_flag(true));
     TriangleMesh short_object = make_cube(10., 10., 0.4);
     TriangleMesh tall_object = make_cube(10., 10., 2.0);
     tall_object.translate(65., 0., 0.);
@@ -8434,7 +8435,7 @@ TEST_CASE("Retract after outer wall retracts on a travel shorter than the thresh
     });
     const std::string output = Test::slice({ make_cube(10., 10., 1.) }, config);
 
-    const std::string &role_tag = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Role);
+    const std::string &role_tag = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Role, false);
     ExtrusionRole role = erNone;
     ExtrusionRole last_extruded = erNone;
     double retraction = 0.;
@@ -8496,7 +8497,7 @@ TEST_CASE("Retract after outer wall retracts on a layer change that follows the 
     });
     const std::string output = Test::slice({ make_cube(10., 10., 1.) }, config);
 
-    const std::string &role_tag = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Role);
+    const std::string &role_tag = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Role, false);
     ExtrusionRole role = erNone;
     ExtrusionRole last_extruded = erNone;
     double last_z = 0.;
@@ -8569,7 +8570,7 @@ TEST_CASE("Retract after outer wall tells walls apart by wall index on a full ov
     // Walls on the plate's first layer (1.0 to 1.2 mm) in print order, with what follows each of them.
     struct Wall { double length = 0.; ExtrusionRole role = erNone; double retraction = 0.; double travel = 0.; };
     std::vector<Wall> walls;
-    const std::string &role_tag = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Role);
+    const std::string &role_tag = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Role, false);
     ExtrusionRole role = erNone;
     GCodeReader parser;
     parser.apply_config(config);
@@ -8763,7 +8764,7 @@ TEST_CASE("Object label comments number each object and copy with or without exc
     DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
     config.set_deserialize_strict({{"gcode_flavor", flavor}, {"exclude_object", exclude_object}, {"gcode_label_objects", "1"}});
     Print print;
-    print.is_BBL_printer() = bbl;
+    print.set_machine(Machine::from_bambu_flag(bbl));
     Model model;
     Test::init_print(std::vector<TriangleMesh>{Test::cube(20.), Test::cube(20.)}, print, model, config, nullptr, false, 2);
     arrange_objects(model, BoundingBox{Point::new_scale(0., 0.), Point::new_scale(500., 500.)},

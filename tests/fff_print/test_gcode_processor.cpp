@@ -34,6 +34,7 @@
 
 #include "libslic3r/libslic3r.h"
 #include "libslic3r/GCode/GCodeProcessor.hpp"
+#include "libslic3r/Machine.hpp"
 #include "libslic3r/PrintConfig.hpp"
 
 #include "test_utils.hpp"
@@ -158,12 +159,6 @@ TEST_CASE("Non-belt start G-code moves keep the first-layer Z in the processor",
     // the historical behaviour: a prepare-stage move is pinned to the first-layer height
     // so the preview does not draw the start sequence's travel. The gate is the belt
     // header, so a file without one, whatever its config block says, takes this path.
-    struct BBLPrinterGuard {
-        bool prev = GCodeProcessor::s_IsBBLPrinter;
-        BBLPrinterGuard()  { GCodeProcessor::s_IsBBLPrinter = false; }
-        ~BBLPrinterGuard() { GCodeProcessor::s_IsBBLPrinter = prev; }
-    } bbl_guard;
-
     const std::string gcode =
         "G90\n"
         "G21\n"
@@ -177,6 +172,7 @@ TEST_CASE("Non-belt start G-code moves keep the first-layer Z in the processor",
         "; CONFIG_BLOCK_START\n; belt_printer = 0\n; belt_slice_rotation_angle = 45\n; CONFIG_BLOCK_END\n";
 
     GCodeProcessor processor;
+    processor.set_machine(Machine::from_bambu_flag(false));
     FullPrintConfig config;
     config.initial_layer_print_height.value = 0.3;
     processor.apply_config(config);
@@ -200,9 +196,6 @@ TEST_CASE("Non-belt start G-code moves keep the first-layer Z in the processor",
 TEST_CASE("Static processor fills a short filament map before selecting each filament",
           "[GCodeProcessor][GCodeProcessorPublic][StaticFilamentMapFallback]")
 {
-    const bool previous_bbl = GCodeProcessor::s_IsBBLPrinter;
-    const ScopeGuard restore([previous_bbl] { GCodeProcessor::s_IsBBLPrinter = previous_bbl; });
-    GCodeProcessor::s_IsBBLPrinter = true;
     FullPrintConfig config;
     config.gcode_flavor.value = gcfMarlinFirmware;
     config.nozzle_hrc.value = 40;
@@ -306,9 +299,6 @@ void check_usage_and_group(const GCodeProcessorResult &result, int second_extrud
 TEST_CASE("Orca file import fills a short filament map from the configured master extruder",
           "[GCodeProcessor][GCodeProcessorPublic][DynamicFilamentMapFallback]")
 {
-    const bool previous_bbl = GCodeProcessor::s_IsBBLPrinter;
-    const ScopeGuard restore([previous_bbl] { GCodeProcessor::s_IsBBLPrinter = previous_bbl; });
-    GCodeProcessor::s_IsBBLPrinter = true;
     DynamicPrintConfig config;
     config.apply(full_fixture_config());
     GCodeProcessor processor;
@@ -319,9 +309,6 @@ TEST_CASE("Orca file import fills a short filament map from the configured maste
 TEST_CASE("Reused Orca file import resolves omitted map and master headers to fresh defaults",
           "[GCodeProcessor][GCodeProcessorPublic][DynamicFilamentMapFallback]")
 {
-    const bool previous_bbl = GCodeProcessor::s_IsBBLPrinter;
-    const ScopeGuard restore([previous_bbl] { GCodeProcessor::s_IsBBLPrinter = previous_bbl; });
-    GCodeProcessor::s_IsBBLPrinter = true;
     DynamicPrintConfig config;
     config.apply(full_fixture_config());
     GCodeProcessor processor;
@@ -392,9 +379,6 @@ TEST_CASE("Static nozzle grouping preserves a complete second-extruder-only map"
 TEST_CASE("Orca import preserves explicit trailing and second-extruder-only maps",
           "[GCodeProcessor][GCodeProcessorPublic][FilamentMapIdentity]")
 {
-    const bool previous_bbl = GCodeProcessor::s_IsBBLPrinter;
-    const ScopeGuard restore([previous_bbl] { GCodeProcessor::s_IsBBLPrinter = previous_bbl; });
-    GCodeProcessor::s_IsBBLPrinter = true;
     const bool trailing_entry = GENERATE(true, false);
     FullPrintConfig full = full_fixture_config();
     // Match colour/map lengths so the public loader retains both explicit entries.
@@ -479,10 +463,8 @@ std::string orca_header(const FullPrintConfig &config)
     return out;
 }
 
-TestResult process_file(const std::string &gcode)
+TestResult process_file(const std::string &gcode, const Machine &machine = Machine::from_bambu_flag(true))
 {
-    const bool previous_bbl = GCodeProcessor::s_IsBBLPrinter;
-    const ScopeGuard restore_bbl([previous_bbl] { GCodeProcessor::s_IsBBLPrinter = previous_bbl; });
     ScopedTemporaryFile file(".gcode");
     {
         boost::nowide::ofstream output(file.string());
@@ -492,6 +474,7 @@ TestResult process_file(const std::string &gcode)
         REQUIRE(output.good());
     }
     GCodeProcessor processor;
+    processor.set_machine(machine);
     processor.process_file(file.string());
     TestResult result;
     result = std::move(processor.extract_result());
@@ -713,9 +696,6 @@ const GCodeProcessorResult::MoveVertex *last_of(const GCodeProcessorResult &resu
 
 TestResult process_buffer(const std::string &gcode, FullPrintConfig config = {})
 {
-    const bool previous_bbl = GCodeProcessor::s_IsBBLPrinter;
-    const ScopeGuard restore_bbl([previous_bbl] { GCodeProcessor::s_IsBBLPrinter = previous_bbl; });
-    GCodeProcessor::s_IsBBLPrinter = true;
     GCodeProcessor processor;
     processor.apply_config(config);
     processor.initialize("gcode_processor_public_contract.gcode");
@@ -727,11 +707,12 @@ TestResult process_buffer(const std::string &gcode, FullPrintConfig config = {})
     return result;
 }
 
-// The source-branch process_buffer: the caller owns the process-global parser dialect
-// (s_IsBBLPrinter) instead of the helper forcing it, for cases that select the dialect.
-TestResult process_buffer_with_caller_dialect(const std::string &gcode, FullPrintConfig config = {})
+// process_buffer with the caller choosing the printer family (and so the parser dialect)
+// instead of the helper forcing Bambu.
+TestResult process_buffer_with_machine(const std::string &gcode, const Machine &machine, FullPrintConfig config = {})
 {
     GCodeProcessor processor;
+    processor.set_machine(machine);
     processor.apply_config(config);
     processor.initialize("gcode_processor_public_contract.gcode");
     processor.initialize_result_moves();
@@ -776,9 +757,6 @@ Processed process_post(const std::string& gcode, FullPrintConfig config = {})
 
     Print print;
     GCodeProcessor processor;
-    const bool old_bbl             = GCodeProcessor::s_IsBBLPrinter;
-    GCodeProcessor::s_IsBBLPrinter = true;
-    const ScopeGuard restore_bbl([old_bbl] { GCodeProcessor::s_IsBBLPrinter = old_bbl; });
     processor.apply_config(config);
     processor.set_print(&print);
     processor.initialize(file.string());
@@ -798,7 +776,7 @@ Processed process_post(const std::string& gcode, FullPrintConfig config = {})
     return ret;
 }
 
-const std::string& tag(GCodeProcessor::ETags which) { return GCodeProcessor::reserved_tag(which); }
+const std::string& tag(GCodeProcessor::ETags which) { return GCodeProcessor::reserved_tag(which, true); }
 
 std::vector<std::string> stop_progress_lines(const std::string &output)
 {
@@ -1256,9 +1234,6 @@ Processed process_post(const std::string &gcode, FullPrintConfig config = {}, bo
 
     Print print;
     GCodeProcessor processor;
-    const bool old_bbl = GCodeProcessor::s_IsBBLPrinter;
-    GCodeProcessor::s_IsBBLPrinter = true;
-    const ScopeGuard restore_bbl([old_bbl] { GCodeProcessor::s_IsBBLPrinter = old_bbl; });
     processor.apply_config(config);
     // A fresh processor's public static-config path retains its initialized
     // handle_hotend_as_extruder=false state; the dynamic overload is private.
@@ -2059,12 +2034,9 @@ TEST_CASE("M109 R updates a selected extruder and S updates the active one", "[G
     config.nozzle_diameter.values = {0.4, 0.4};
     config.nozzle_volume.values = {0., 0.};
     // Bambu firmware numbers physical extruders, so the processor ignores T there; this checks the other printers.
-    const bool       was_bbl_printer = GCodeProcessor::s_IsBBLPrinter;
-    const ScopeGuard restore_bbl_printer([was_bbl_printer] { GCodeProcessor::s_IsBBLPrinter = was_bbl_printer; });
-    GCodeProcessor::s_IsBBLPrinter = false;
-    const auto result = process_buffer_with_caller_dialect(
+    const auto result = process_buffer_with_machine(
         "M83\nT0\nM109 R190 T1\nT1\nG1 X10 Y0 Z0.2 E1 F600\n"
-        "T0\nM109 S210\nG1 X20 Y0 E1 F600\n", config);
+        "T0\nM109 S210\nG1 X20 Y0 E1 F600\n", Machine::from_bambu_flag(false), config);
     const auto extrusions = moves_of(result, EMoveType::Extrude);
     REQUIRE(extrusions.size() == 2);
     CHECK_THAT(extrusions[0]->temperature, WithinAbs(190., 1e-4));
@@ -2294,16 +2266,13 @@ constexpr const char *continuous_rising_outer_wall_gcode =
 
 TestResult process_continuous_rising_outer_wall(bool detect_layer_from_tags)
 {
-    // TYPE: is the compatible/Marlin role dialect. The process-global BBL flag
+    // TYPE: is the compatible/Marlin role dialect. A Bambu machine
     // otherwise selects FEATURE: and leaves these role comments as erNone.
-    const bool previous_bbl = GCodeProcessor::s_IsBBLPrinter;
-    const ScopeGuard restore_bbl([previous_bbl] { GCodeProcessor::s_IsBBLPrinter = previous_bbl; });
-    GCodeProcessor::s_IsBBLPrinter = false;
-
     // Keep the seam detector active through the rising external extrusion. The
     // following inner-wall move ends the continuous outer path, allowing the
     // two tracking modes to select different seam origins.
     GCodeProcessor processor;
+    processor.set_machine(Machine::from_bambu_flag(false));
     FullPrintConfig config;
     config.gcode_flavor.value = gcfMarlinFirmware;
     processor.apply_config(config);
@@ -2320,22 +2289,15 @@ TestResult process_continuous_rising_outer_wall(bool detect_layer_from_tags)
 
 TestResult process_continuous_rising_outer_wall_with_config(const FullPrintConfig &config)
 {
-    // TYPE: is the compatible/Marlin role dialect. Keep the process-global parser
-    // setting local to this fixture and restore it even when a Catch assertion throws.
-    const bool previous_bbl = GCodeProcessor::s_IsBBLPrinter;
-    const ScopeGuard restore_bbl([previous_bbl] { GCodeProcessor::s_IsBBLPrinter = previous_bbl; });
-    GCodeProcessor::s_IsBBLPrinter = false;
-    return process_buffer_with_caller_dialect(continuous_rising_outer_wall_gcode, config);
+    // TYPE: is the compatible/Marlin role dialect.
+    return process_buffer_with_machine(continuous_rising_outer_wall_gcode, Machine::from_bambu_flag(false), config);
 }
 
 TestResult import_continuous_rising_outer_wall_with_config(const FullPrintConfig &config)
 {
     // The public G-code import path reads this real CONFIG_BLOCK into a
     // DynamicPrintConfig before applying processor settings.
-    const bool previous_bbl = GCodeProcessor::s_IsBBLPrinter;
-    const ScopeGuard restore_bbl([previous_bbl] { GCodeProcessor::s_IsBBLPrinter = previous_bbl; });
-    GCodeProcessor::s_IsBBLPrinter = false;
-    return process_file(orca_header(config) + continuous_rising_outer_wall_gcode);
+    return process_file(orca_header(config) + continuous_rising_outer_wall_gcode, Machine::from_bambu_flag(false));
 }
 
 } // namespace
@@ -2441,17 +2403,13 @@ TEST_CASE("Registered scarf seam config selects layer-tag seam tracking", "[GCod
 
 TEST_CASE("Default color changes cycle and wrap public color metadata", "[GCodeProcessor][GCodeProcessorColorMetadata]")
 {
-    // process_buffer consumes the process-global parser dialect without inferring it.
-    // Keep the literal marker independent of parser tag lookup and restore the
-    // caller's mode so this case is stable in a batched Catch process.
-    const bool previous_bbl = GCodeProcessor::s_IsBBLPrinter;
-    const ScopeGuard restore_bbl([previous_bbl] { GCodeProcessor::s_IsBBLPrinter = previous_bbl; });
+    // process_buffer consumes the processor's machine dialect without inferring it.
+    // Keep the literal marker independent of parser tag lookup.
     const bool is_bbl_printer = GENERATE(true, false);
-    GCodeProcessor::s_IsBBLPrinter = is_bbl_printer;
     CAPTURE(is_bbl_printer);
     const std::string color_change = is_bbl_printer ? "; COLOR_CHANGE,T0\n" : ";COLOR_CHANGE,T0\n";
 
-    const auto result = process_buffer_with_caller_dialect(
+    const auto result = process_buffer_with_machine(
         std::string("M83\nG90\nG1 X0 Y0 Z0.2 F600\n") +
         color_change + "G1 X1 Y0 E0.1 F600\n" +
         color_change + "G1 X2 Y0 E0.1 F600\n" +
@@ -2459,7 +2417,7 @@ TEST_CASE("Default color changes cycle and wrap public color metadata", "[GCodeP
         color_change + "G1 X4 Y0 E0.1 F600\n" +
         color_change + "G1 X5 Y0 E0.1 F600\n" +
         color_change + "G1 X6 Y0 E0.1 F600\n" +
-        color_change + "G1 X7 Y0 E0.1 F600\n");
+        color_change + "G1 X7 Y0 E0.1 F600\n", Machine::from_bambu_flag(is_bbl_printer));
 
     const auto valid_hex_color = [](const std::string &value) {
         if (value.size() != 7)
@@ -2493,12 +2451,9 @@ TEST_CASE("Default color changes cycle and wrap public color metadata", "[GCodeP
 TEST_CASE("Malformed color changes match an independent fallback and preserve valid colors", "[GCodeProcessor][GCodeProcessorColorMetadata]")
 {
     const std::string prefix = "M83\nG90\nG1 X0 Y0 Z0.2 F600\n";
-    // A printer's dialect is process-global and is not inferred by process_buffer.
-    // Exercise both exact parser spellings while restoring the caller's mode.
-    const bool previous_bbl = GCodeProcessor::s_IsBBLPrinter;
-    const ScopeGuard restore_bbl([previous_bbl] { GCodeProcessor::s_IsBBLPrinter = previous_bbl; });
+    // A printer's dialect is not inferred by process_buffer.
+    // Exercise both exact parser spellings.
     const bool is_bbl_printer = GENERATE(true, false);
-    GCodeProcessor::s_IsBBLPrinter = is_bbl_printer;
     CAPTURE(is_bbl_printer);
     const std::string color_change = is_bbl_printer ? "; COLOR_CHANGE,T0" : ";COLOR_CHANGE,T0";
     const auto make_fixture = [&prefix, &color_change](const std::string &suffix) {
@@ -2507,9 +2462,10 @@ TEST_CASE("Malformed color changes match an independent fallback and preserve va
     const std::string malformed = GENERATE(std::string("#12GGZZ"), std::string("0x12ABCD"),
                                             std::string("#12345"), std::string("#1234567"));
 
-    const auto fallback = process_buffer_with_caller_dialect(make_fixture(""));
-    const auto malformed_result = process_buffer_with_caller_dialect(make_fixture(std::string(",") + malformed));
-    const auto explicit_result = process_buffer_with_caller_dialect(make_fixture(",#aBc123"));
+    const Machine bbl = Machine::from_bambu_flag(is_bbl_printer);
+    const auto fallback = process_buffer_with_machine(make_fixture(""), bbl);
+    const auto malformed_result = process_buffer_with_machine(make_fixture(std::string(",") + malformed), bbl);
+    const auto explicit_result = process_buffer_with_machine(make_fixture(",#aBc123"), bbl);
     REQUIRE(fallback.custom_gcode_per_print_z.size() == 1);
     REQUIRE(malformed_result.custom_gcode_per_print_z.size() == 1);
     REQUIRE(explicit_result.custom_gcode_per_print_z.size() == 1);
@@ -2685,10 +2641,6 @@ TEST_CASE("Lowercase standard commands retain public motion state semantics",
 TEST_CASE("Unregistered producer headers leave dialect tags inactive while compatible tags still work",
           "[GCodeProcessor][GCodeProcessorPublic][Producer]")
 {
-    const bool previous_bbl = GCodeProcessor::s_IsBBLPrinter;
-    const ScopeGuard restore_bbl([previous_bbl] { GCodeProcessor::s_IsBBLPrinter = previous_bbl; });
-    GCodeProcessor::s_IsBBLPrinter = false;
-
     struct UnsupportedProducer {
         const char *header;
         const char *dialect_role_tag;
@@ -2717,7 +2669,7 @@ TEST_CASE("Unregistered producer headers leave dialect tags inactive while compa
             ";TYPE:Perimeter\n" + dialect_role_tag +
             "G1 X10 Y0 Z0.2 E1 F600\n"
             ";TYPE:Outer wall\n"
-            "G1 X20 Y0 E1 F600\n");
+            "G1 X20 Y0 E1 F600\n", Machine::from_bambu_flag(false));
         const auto extrusions = moves_of(result, EMoveType::Extrude);
         REQUIRE(extrusions.size() == 2);
         CHECK(extrusions[0]->extrusion_role == erNone);
@@ -2734,13 +2686,9 @@ TEST_CASE("Unregistered producer headers leave dialect tags inactive while compa
 TEST_CASE("Unregistered Simplify3D headers do not import legacy filament or bed metadata",
           "[GCodeProcessor][GCodeProcessorPublic][Producer]")
 {
-    const bool previous_bbl = GCodeProcessor::s_IsBBLPrinter;
-    const ScopeGuard restore_bbl([previous_bbl] { GCodeProcessor::s_IsBBLPrinter = previous_bbl; });
-    GCodeProcessor::s_IsBBLPrinter = false;
-
     FullPrintConfig defaults;
     const auto baseline = process_file(
-        "M83\nG90\nG1 X10 Y0 Z0.2 E1 F600\nG1 X20 Y0 E1 F600\n");
+        "M83\nG90\nG1 X10 Y0 Z0.2 E1 F600\nG1 X20 Y0 E1 F600\n", Machine::from_bambu_flag(false));
     const auto result = process_file(
         "; G-Code generated by Simplify3D(R)\n"
         "; strokeXoverride,220\n"
@@ -2748,7 +2696,7 @@ TEST_CASE("Unregistered Simplify3D headers do not import legacy filament or bed 
         "; filamentDiameters,2.85|1.80\n"
         "; filamentDensities,1.30|1.10\n"
         "; extruderDiameter,2.85|1.80\n"
-        "M83\nG90\nG1 X10 Y0 Z0.2 E1 F600\nG1 X20 Y0 E1 F600\n");
+        "M83\nG90\nG1 X10 Y0 Z0.2 E1 F600\nG1 X20 Y0 E1 F600\n", Machine::from_bambu_flag(false));
 
     REQUIRE(!defaults.filament_diameter.values.empty());
     CHECK(result.filaments_count == baseline.filaments_count);
@@ -2772,16 +2720,12 @@ TEST_CASE("Unregistered Simplify3D headers do not import legacy filament or bed 
 TEST_CASE("Orca file import keeps its config footer and Bambu feature roles",
           "[GCodeProcessor][GCodeProcessorPublic][Producer]")
 {
-    const bool previous_bbl = GCodeProcessor::s_IsBBLPrinter;
-    const ScopeGuard restore_bbl([previous_bbl] { GCodeProcessor::s_IsBBLPrinter = previous_bbl; });
-    GCodeProcessor::s_IsBBLPrinter = false;
-
     FullPrintConfig config;
     config.printer_model.value = "Bambu Lab X1 Carbon";
     config.filament_diameter.values = {1.75, 2.85};
     config.filament_density.values = {1.24, 1.10};
     const auto result = process_file(
-        orca_header(config) + "M83\nG90\n; FEATURE: Outer wall\nG1 X10 Y0 Z0.2 E1 F600\nG1 X20 Y0 E1 F600\n");
+        orca_header(config) + "M83\nG90\n; FEATURE: Outer wall\nG1 X10 Y0 Z0.2 E1 F600\nG1 X20 Y0 E1 F600\n", Machine::from_bambu_flag(false));
     const auto extrusions = moves_of(result, EMoveType::Extrude);
     REQUIRE(extrusions.size() == 2);
     CHECK(extrusions[0]->extrusion_role == erExternalPerimeter);
@@ -2807,26 +2751,22 @@ namespace gcode_processor_reachable_contracts {
 
 TEST_CASE("The singular reserved-tag query returns the first compatible tag and stops", "[GCodeProcessorReachable][GCodeProcessor]")
 {
-    const bool old_bbl = GCodeProcessor::s_IsBBLPrinter;
-    const ScopeGuard restore([old_bbl] { GCodeProcessor::s_IsBBLPrinter = old_bbl; });
-    GCodeProcessor::s_IsBBLPrinter = false;
-
-    std::string found;
-    REQUIRE(GCodeProcessor::contains_reserved_tag("; ordinary\n;TYPE:Outer wall\n;LAYER_CHANGE\n", found));
-    CHECK(found == "TYPE:Outer wall");
-    CHECK_FALSE(GCodeProcessor::contains_reserved_tag("G1 X1 Y1\n; ordinary\n", found));
+    std::vector<std::string> found;
+    REQUIRE(GCodeProcessor::contains_reserved_tags("; ordinary\n;TYPE:Outer wall\n;LAYER_CHANGE\n", 1, found, false));
+    REQUIRE(found.size() == 1);
+    CHECK(found.front() == "TYPE:Outer wall");
+    found.clear();
+    CHECK_FALSE(GCodeProcessor::contains_reserved_tags("G1 X1 Y1\n; ordinary\n", 1, found, false));
 }
 
 TEST_CASE("The singular reserved-tag query follows BBL feature spelling", "[GCodeProcessorReachable][GCodeProcessor]")
 {
-    const bool old_bbl = GCodeProcessor::s_IsBBLPrinter;
-    const ScopeGuard restore([old_bbl] { GCodeProcessor::s_IsBBLPrinter = old_bbl; });
-    GCodeProcessor::s_IsBBLPrinter = true;
-
-    std::string found;
-    REQUIRE(GCodeProcessor::contains_reserved_tag("; FEATURE: Outer wall\n;TYPE:ignored\n", found));
-    CHECK(found == " FEATURE: Outer wall");
-    CHECK_FALSE(GCodeProcessor::contains_reserved_tag("; the FEATURE: text is not a prefix\n", found));
+    std::vector<std::string> found;
+    REQUIRE(GCodeProcessor::contains_reserved_tags("; FEATURE: Outer wall\n;TYPE:ignored\n", 1, found, true));
+    REQUIRE(found.size() == 1);
+    CHECK(found.front() == " FEATURE: Outer wall");
+    found.clear();
+    CHECK_FALSE(GCodeProcessor::contains_reserved_tags("; the FEATURE: text is not a prefix\n", 1, found, true));
 }
 
 namespace gcp_build_volume_contracts {
@@ -2836,10 +2776,7 @@ namespace {
 void parse_build_volume_gcode(const std::string &gcode, const FullPrintConfig &config,
                               GCodeProcessor &processor)
 {
-    const bool previous_bbl = GCodeProcessor::s_IsBBLPrinter;
-    const ScopeGuard restore_bbl([previous_bbl] { GCodeProcessor::s_IsBBLPrinter = previous_bbl; });
-    GCodeProcessor::s_IsBBLPrinter = false;
-
+    processor.set_machine(Machine::from_bambu_flag(false));
     processor.apply_config(config);
     processor.initialize("gcp-build-volume.gcode");
     processor.initialize_result_moves();
@@ -3173,14 +3110,6 @@ TEST_CASE("Leading tool change leaves an empty XL backtrace cache untouched",
 } // namespace gcode_processor_reachable_contracts
 TEST_CASE("Object labels of every style give the moves their object id", "[GCodeProcessor]")
 {
-    // the label styles do not depend on the printer kind, and the static flag is whatever the
-    // test before left it
-    struct BBLPrinterGuard {
-        bool prev = GCodeProcessor::s_IsBBLPrinter;
-        BBLPrinterGuard()  { GCodeProcessor::s_IsBBLPrinter = false; }
-        ~BBLPrinterGuard() { GCodeProcessor::s_IsBBLPrinter = prev; }
-    } bbl_guard;
-
     const std::string gcode =
         "G90\nG21\nM83\n"
         ";TYPE:Custom\n"
@@ -3198,6 +3127,7 @@ TEST_CASE("Object labels of every style give the moves their object id", "[GCode
         "G1 X5 Y0 E0.05\n";
 
     GCodeProcessor processor;
+    processor.set_machine(Machine::from_bambu_flag(false));
     FullPrintConfig config;
     config.initial_layer_print_height.value = 0.2;
     processor.apply_config(config);

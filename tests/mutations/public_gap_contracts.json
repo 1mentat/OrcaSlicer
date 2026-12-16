@@ -396,8 +396,8 @@
     {
       "id": "bbs-gcode-object-label-bambu-gate-inverted",
       "path": "src/libslic3r/Format/bbs_3mf.cpp",
-      "old": "                const bool        use_gcode_object_name  = !GCodeProcessor::s_IsBBLPrinter &&\n                    (slice_gcode_flavor == gcfKlipper || slice_gcode_flavor == gcfMarlinLegacy ||\n                     slice_gcode_flavor == gcfMarlinFirmware || slice_gcode_flavor == gcfRepRapFirmware);",
-      "new": "                const bool        use_gcode_object_name  = GCodeProcessor::s_IsBBLPrinter &&\n                    (slice_gcode_flavor == gcfKlipper || slice_gcode_flavor == gcfMarlinLegacy ||\n                     slice_gcode_flavor == gcfMarlinFirmware || slice_gcode_flavor == gcfRepRapFirmware);",
+      "old": "                const bool        use_gcode_object_name  = !m_machine.is_bambu() &&\n                    (slice_gcode_flavor == gcfKlipper || slice_gcode_flavor == gcfMarlinLegacy ||\n                     slice_gcode_flavor == gcfMarlinFirmware || slice_gcode_flavor == gcfRepRapFirmware);",
+      "new": "                const bool        use_gcode_object_name  = m_machine.is_bambu() &&\n                    (slice_gcode_flavor == gcfKlipper || slice_gcode_flavor == gcfMarlinLegacy ||\n                     slice_gcode_flavor == gcfMarlinFirmware || slice_gcode_flavor == gcfRepRapFirmware);",
       "description": "Bambu printers keep the raw XML-escaped object name while external firmware receives the sanitized object label.",
       "test_filter": "BbsGcodeObjects",
       "expected_matches": 1
