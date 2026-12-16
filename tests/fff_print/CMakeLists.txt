@@ -34,6 +34,7 @@ add_executable(${_TEST_NAME}_tests
 	test_layer_height_variance.cpp
 	test_imex_mode_gcode.cpp
 	test_imex_slice_offset.cpp
+	test_cardinality.cpp
 	test_model.cpp
 	test_multifilament.cpp
 	test_painted_segmentation.cpp
