@@ -65,17 +65,9 @@
 
 #include "libslic3r/TriangleMesh.hpp"
 #include "libslic3r/Point.hpp"
-#include "libslic3r/libslic3r.h"
-#include <algorithm>
-#include <cctype>
-#include <cmath>
-#include <cstddef>
-#include <fstream>
-#include <initializer_list>
 #if defined(__GLIBC__)
 #include <malloc.h>
 #endif
-#include <ios>
 #include <regex>
 #include <math.h>
 #include <string>
@@ -8328,6 +8320,108 @@ TEST_CASE("Adaptive PA falls back when a model has no interpolatable curve",
 }
 
 } // namespace gcode_broad_contracts
+TEST_CASE("The pressure advance pattern defines its objects with the flavor's own command", "[GCode]")
+{
+    const std::string flavor  = GENERATE(as<std::string>{}, "klipper", "marlin", "marlin2", "reprapfirmware");
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({{"gcode_flavor", flavor}, {"exclude_object", "1"}});
+    Print print;
+    Model model;
+    const BoundingBoxf bed{config.option<ConfigOptionPoints>("printable_area")->values};
+    Test::init_print(std::vector<TriangleMesh>{Test::cube(20.)}, print, model, config, nullptr, false, 2);
+    arrange_objects(model, BoundingBox{Point::new_scale(bed.min.x(), bed.min.y()), Point::new_scale(bed.max.x(), bed.max.y())},
+                    ArrangeParams{scaled(min_object_distance(config))});
+    print.apply(model, config);
+    Calib_Params params;
+    params.mode = CalibMode::Calib_PA_Pattern;
+    print.set_calib_params(params);
+
+    const std::string gcode = Test::gcode(print);
+    const size_t      end   = gcode.find("; EXECUTABLE_BLOCK_END");
+    REQUIRE(end != std::string::npos);
+    const std::string executable_block = gcode.substr(0, end);
+
+    size_t             klipper_defines = 0, named_objects = 0;
+    std::string        longest_m486;
+    std::istringstream lines(executable_block);
+    for (std::string line; std::getline(lines, line);) {
+        if (line.rfind("EXCLUDE_OBJECT_DEFINE", 0) == 0)
+            ++klipper_defines;
+        else if (line.rfind("M486", 0) == 0) {
+            // The start and stop markers write only M486 S.
+            if (line.find(" A") != std::string::npos)
+                ++named_objects;
+            if (line.size() > longest_m486.size())
+                longest_m486 = line;
+        }
+    }
+
+    struct Label
+    {
+        std::string name, id;
+    };
+    std::vector<Label> labels;
+    for (const PrintObject *object : print.objects())
+        for (const PrintInstance &inst : object->instances())
+            labels.push_back({get_instance_name(object, inst.id), std::to_string(inst.unique_id)});
+    REQUIRE(labels.size() == 2);
+
+    CAPTURE(flavor);
+    if (flavor == "klipper") {
+        CHECK(executable_block.find("EXCLUDE_OBJECT_DEFINE NAME=Orca-PA-Calibration-Test ") != std::string::npos);
+        CHECK(klipper_defines == 1);
+        for (const Label &label : labels) {
+            CAPTURE(label.name);
+            CHECK(executable_block.find("EXCLUDE_OBJECT_START NAME=" + label.name + "\n") != std::string::npos);
+            CHECK(executable_block.find("EXCLUDE_OBJECT_END NAME=" + label.name + "\n") != std::string::npos);
+        }
+        CHECK(executable_block.find("M486") == std::string::npos);
+    } else {
+        CHECK(executable_block.find("EXCLUDE_OBJECT") == std::string::npos);
+        for (const Label &label : labels) {
+            const std::string define = flavor == "reprapfirmware" ? "M486 S" + label.id + " A\"" + label.name + "\""
+                                                                  : "M486 S" + label.id + "\nM486 A" + label.name;
+            CAPTURE(define);
+            CHECK(executable_block.find(define) != std::string::npos);
+            CHECK(executable_block.find(define + "\nM486 S-1") != std::string::npos);
+        }
+        CHECK(named_objects == labels.size());
+        constexpr size_t buddy_max_cmd_size = 96;
+        CAPTURE(longest_m486);
+        CHECK_FALSE(longest_m486.empty());
+        // The buffer holds the command and its terminator.
+        CHECK(longest_m486.size() < buddy_max_cmd_size);
+    }
+}
+
+TEST_CASE("The pressure advance line test labels no objects on any flavor", "[GCode]")
+{
+    const std::string  flavor = GENERATE(as<std::string>{}, "klipper", "marlin", "marlin2", "reprapfirmware");
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({{"gcode_flavor", flavor}, {"exclude_object", "1"}});
+    Print print;
+    Model model;
+    Test::init_print(std::vector<TriangleMesh>{Test::cube(20.)}, print, model, config);
+    Calib_Params params;
+    params.mode = CalibMode::Calib_PA_Line;
+    print.set_calib_params(params);
+
+    GCodeProcessorResult result;
+    const std::string    gcode = Test::gcode(print, &result);
+    const size_t         end   = gcode.find("; EXECUTABLE_BLOCK_END");
+    REQUIRE(end != std::string::npos);
+    const std::string executable_block = gcode.substr(0, end);
+
+    // Both absences below would also hold with labeling switched off, or with nothing on the plate.
+    REQUIRE(result.label_object_enabled);
+    REQUIRE_FALSE(print.objects().empty());
+
+    CAPTURE(flavor);
+    // The line test prints its own pattern instead of the objects, so none of them start or stop.
+    CHECK(executable_block.find("EXCLUDE_OBJECT") == std::string::npos);
+    CHECK(executable_block.find("M486") == std::string::npos);
+}
+
 // The outline written to EXCLUDE_OBJECT_DEFINE is simplified with exclude_object_tolerance. A larger value must
 // leave fewer points, which keeps the exclude-object array small on printers that stall while parsing it.
 TEST_CASE("A larger exclude object tolerance writes fewer outline points", "[GCode]")

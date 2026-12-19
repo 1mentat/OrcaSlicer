@@ -5,6 +5,7 @@
 #include <vector>
 #include "libslic3r/Config.hpp"
 #include "libslic3r/GCode/ToolOrdering.hpp"
+#include "libslic3r/Machine.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/MultiNozzleUtils.hpp"
 #include "libslic3r/Point.hpp"
@@ -57,6 +58,8 @@ TEST_CASE("Sequential selector flag selects the public static or dynamic process
         DynamicPrintConfig config = base_config;
         config.set_key_value("enable_filament_dynamic_map", new ConfigOptionBool(enabled));
         Print print;
+        // The per-layer regroup runs only on Bambu's two-extruder printers.
+        print.set_machine(Machine::from_bambu_flag(true));
         print.apply(model, config);
         CAPTURE(enabled);
         CHECK(print.is_dynamic_group_reorder() == enabled);

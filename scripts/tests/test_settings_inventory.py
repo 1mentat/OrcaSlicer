@@ -245,7 +245,7 @@ void PrintConfigDef::handle_legacy(
         self.assertEqual(options["belt_frame_tilt_angle"]["enum_values"], [])
         self.assertEqual(
             options["nozzle_volume_type"]["enum_values"],
-            ["Standard", "High Flow", "Hybrid", "TPU High Flow", "E3D High Flow", "Extra High Flow"],
+            ["Standard", "High Flow", "Hybrid", "TPU High Flow", "TPU285", "E3D High Flow", "Extra High Flow"],
         )
         self.assertEqual(
             options["support_interface_bottom_layers"]["enum_values"],
