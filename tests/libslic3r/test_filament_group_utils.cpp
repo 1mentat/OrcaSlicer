@@ -55,18 +55,6 @@ TEST_CASE("Filament colors preserve RGB and alpha serialization", "[FilamentGrou
     CHECK(Color(4, 5, 6, 7) == Color(4, 5, 6, 7));
 }
 
-TEST_CASE("Filament group sizes reserve an external slot only when requested", "[FilamentGroupUtils][FilamentGroupUtilsGap]")
-{
-    std::vector<std::map<int, int>> ams_counts(2);
-    ams_counts[0] = {{1, 2}, {2, 3}};
-    // The second extruder has no AMS entries, so the external-filament gate is
-    // observable independently of the first group's weighted total.
-    const auto with_external_slot = calc_max_group_size(ams_counts, false);
-    const auto without_external_slot = calc_max_group_size(ams_counts, true);
-    REQUIRE(with_external_slot == std::vector<int>{8, 1});
-    REQUIRE(without_external_slot == std::vector<int>{8, 0});
-}
-
 TEST_CASE("Machine filament records normalize preset types and select external trays", "[FilamentGroupUtils][FilamentGroupUtilsGap]")
 {
     const DynamicPrintConfig external_support = filament_config("#010203", "Sup.PLA", "Ext", true);
@@ -78,11 +66,7 @@ TEST_CASE("Machine filament records normalize preset types and select external t
         {external_support, missing_fields},
         {ams_model, raw_model},
     };
-    std::vector<std::map<int, int>> ams_counts(2);
-    ams_counts[0][1] = 1;
-    ams_counts[1][1] = 1;
-
-    const auto selected = build_machine_filaments(configs, ams_counts, false);
+    const auto selected = build_machine_filaments(configs, 2, false);
     REQUIRE(selected.size() == 2);
     REQUIRE(selected[0].size() == 1);
     CHECK(selected[0][0].type == "PLA");
@@ -97,7 +81,7 @@ TEST_CASE("Machine filament records normalize preset types and select external t
     CHECK(selected[1][1].type == "PETG");
     CHECK(selected[1][1].extruder_id == 1);
 
-    const auto ignore_external = build_machine_filaments(configs, ams_counts, true);
+    const auto ignore_external = build_machine_filaments(configs, 2, true);
     CHECK(ignore_external[0].empty());
     REQUIRE(ignore_external[1].size() == 2);
     CHECK(ignore_external[1][0].type == "ABS");
@@ -109,7 +93,7 @@ TEST_CASE("Unprintable limits preserve disjoint group ownership", "[FilamentGrou
     const std::vector<std::set<int>> physical = {{1, 2}, {3}};
     const std::vector<std::set<int>> geometric = {{4}, {5}};
     std::vector<std::set<int>> limits;
-    REQUIRE(collect_unprintable_limits(physical, geometric, limits));
+    REQUIRE(collect_unprintable_limits(physical, geometric, 2, limits));
     REQUIRE(limits.size() == 2);
     CHECK(limits[0] == std::set<int>{1, 2, 4});
     CHECK(limits[1] == std::set<int>{3, 5});
@@ -120,14 +104,14 @@ TEST_CASE("Unprintable limits reject shared physical and geometric constraints",
     std::vector<std::set<int>> limits;
     const std::vector<std::set<int>> shared_physical = {{1, 2}, {2, 3}};
     const std::vector<std::set<int>> no_geometric = {{}, {}};
-    CHECK_FALSE(collect_unprintable_limits(shared_physical, no_geometric, limits));
+    CHECK_FALSE(collect_unprintable_limits(shared_physical, no_geometric, 2, limits));
     REQUIRE(limits.size() == 2);
     CHECK(limits[0] == std::set<int>{1});
     CHECK(limits[1] == std::set<int>{3});
 
     const std::vector<std::set<int>> shared_across_sources = {{4}, {}};
     const std::vector<std::set<int>> cross_source = {{}, {4}};
-    CHECK_FALSE(collect_unprintable_limits(shared_across_sources, cross_source, limits));
+    CHECK_FALSE(collect_unprintable_limits(shared_across_sources, cross_source, 2, limits));
 }
 
 TEST_CASE("Unprintable filament indices preserve used positions across map forms", "[FilamentGroupUtils][FilamentGroupUtilsGap]")
