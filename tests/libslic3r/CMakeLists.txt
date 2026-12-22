@@ -87,6 +87,7 @@ add_executable(${_TEST_NAME}_tests
     test_filament_mixer.cpp
     test_flush_vol_predictor.cpp
     test_flush_volume_contracts.cpp
+    test_lane_feeds.cpp
     test_fill_plane_path.cpp
     test_fill_lateral_honeycomb.cpp
     test_flow.cpp
