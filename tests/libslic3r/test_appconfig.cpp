@@ -6,6 +6,7 @@
 #include <catch2/matchers/catch_matchers.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include "libslic3r/AppConfig.hpp"
+#include "libslic3r/Config.hpp"
 #include "libslic3r/Preset.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/Thread.hpp"
@@ -971,6 +972,18 @@ TEST_CASE("AppConfig resolves endpoint overrides and config existence", "[AppCon
 
     config.save();
     REQUIRE(config.exists());
+}
+
+TEST_CASE("Favorite sparse infill patterns start with common patterns and keep their order", "[AppConfig]")
+{
+    AppConfig config;
+    CHECK_FALSE(config.get_favorite_sparse_infill_patterns().empty());
+    for (const std::string& pattern : config.get_favorite_sparse_infill_patterns())
+        CHECK(print_config_def.get("sparse_infill_pattern")->has_enum_value(pattern));
+    config.set_favorite_sparse_infill_patterns({"gyroid", "tpmsd", "lightning"});
+    CHECK(config.get_favorite_sparse_infill_patterns() == std::vector<std::string>{"gyroid", "tpmsd", "lightning"});
+    config.set_favorite_sparse_infill_patterns({});
+    CHECK(config.get_favorite_sparse_infill_patterns().empty());
 }
 
 TEST_CASE("peek_bool reads an app boolean from a saved configuration without loading it", "[AppConfig]")
